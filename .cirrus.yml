@@ -1,0 +1,56 @@
+build_task:
+  name: Build 在场 macOS 14.8 (M2 Apple Silicon)
+  macos_instance:
+    image: ghcr.io/cirruslabs/macos-sequoia-xcode:16.2
+  timeout_in: 120m
+  env:
+    HF_ENDPOINT: ""
+    ZAICHANG_GH_PROXY: ""
+  clone_script: |
+    echo "Cirrus working dir: $CIRRUS_WORKING_DIR"
+    git clone --depth 1 https://github.com/JoeSangAI/zaichang.git "$CIRRUS_WORKING_DIR/src"
+  build_script: |
+    set -e
+    cd "$CIRRUS_WORKING_DIR/src"
+    python3 - <<'PY'
+    from pathlib import Path
+    root = Path(".")
+    edits = {
+        "scripts/build_offline.py": [
+            ("platforms:[.macOS(.v15)]", "platforms:[.macOS(.v14)]"),
+            ("'LSMinimumSystemVersion':'15.0'", "'LSMinimumSystemVersion':'14.2'"),
+        ],
+        "scripts/replay_meeting_assistant.py": [
+            ('"arm64-apple-macosx15.0"', '"arm64-apple-macosx14.2"'),
+        ],
+        "scripts/release_public.py": [
+            ("MINIMUM_OS = (15, 0)", "MINIMUM_OS = (14, 2)"),
+            ("高于 15.0", "高于 {MINIMUM_OS[0]}.{MINIMUM_OS[1]}"),
+        ],
+        "scripts/install_standalone.py": [
+            ("在场公开版需要安装在 macOS 15+ 的 Apple Silicon 电脑上。",
+             "在场公开版需要安装在 macOS 14.2+ 的 Apple Silicon 电脑上（本项目已适配 macOS 14.8.7）。"),
+        ],
+    }
+    for rel, pairs in edits.items():
+        path = root / rel
+        text = path.read_text(encoding="utf-8")
+        for old, new in pairs:
+            assert old in text, f"pattern not found in {rel}: {old}"
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
+    print("macOS 14.2 adaptation applied")
+    PY
+    python3 -m pip install -r requirements.txt
+    python3 scripts/bootstrap_dependencies.py
+    python3 scripts/install_standalone.py
+    APP="$HOME/Applications/在场.app"
+    test -d "$APP" || { echo "App bundle missing"; exit 1; }
+    ditto -c -k --sequesterRsrc --keepParent "$APP" "$CIRRUS_WORKING_DIR/Zaichang-macOS14.8-M2.app.zip"
+    shasum -a 256 "$CIRRUS_WORKING_DIR/Zaichang-macOS14.8-M2.app.zip" > "$CIRRUS_WORKING_DIR/SHA256SUMS.txt"
+    ls -lh "$CIRRUS_WORKING_DIR/Zaichang-macOS14.8-M2.app.zip"
+    cat "$CIRRUS_WORKING_DIR/SHA256SUMS.txt"
+  app_artifacts:
+    path:
+      - Zaichang-macOS14.8-M2.app.zip
+      - SHA256SUMS.txt
