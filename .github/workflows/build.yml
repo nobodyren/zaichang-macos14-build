@@ -1,0 +1,102 @@
+name: Build 在场 for macOS 14.8
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # Apple Silicon (arm64) macOS 14 runner; matches M2 + macOS 14.8.7
+    runs-on: macos-14
+    timeout-minutes: 180
+    steps:
+      - name: Checkout workflow
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16.2 (Swift 6)
+        run: |
+          if [ -d /Applications/Xcode_16.2.app ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          fi
+          swift --version
+          python3 --version
+
+      - name: Clone upstream source and apply macOS 14.2 adaptation
+        run: |
+          git clone --depth 1 https://github.com/JoeSangAI/zaichang.git src
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path("src")
+          edits = {
+              "scripts/build_offline.py": [
+                  ("platforms:[.macOS(.v15)]", "platforms:[.macOS(.v14)]"),
+                  ("'LSMinimumSystemVersion':'15.0'", "'LSMinimumSystemVersion':'14.2'"),
+              ],
+              "scripts/replay_meeting_assistant.py": [
+                  ('"arm64-apple-macosx15.0"', '"arm64-apple-macosx14.2"'),
+              ],
+              "scripts/release_public.py": [
+                  ("MINIMUM_OS = (15, 0)", "MINIMUM_OS = (14, 2)"),
+                  ("高于 15.0", "高于 {MINIMUM_OS[0]}.{MINIMUM_OS[1]}"),
+              ],
+              "scripts/install_standalone.py": [
+                  ("在场公开版需要安装在 macOS 15+ 的 Apple Silicon 电脑上。",
+                   "在场公开版需要安装在 macOS 14.2+ 的 Apple Silicon 电脑上。"),
+              ],
+          }
+          for rel, pairs in edits.items():
+              path = root / rel
+              text = path.read_text(encoding="utf-8")
+              for old, new in pairs:
+                  assert old in text, f"pattern not found in {rel}: {old}"
+                  text = text.replace(old, new)
+              path.write_text(text, encoding="utf-8")
+          print("macOS 14.2 adaptation applied")
+          PY
+
+      - name: Install Python build dependencies
+        working-directory: src
+        run: python3 -m pip install -r requirements.txt
+
+      - name: Bootstrap pinned SDKs and models (~570 MB)
+        working-directory: src
+        env:
+          HF_ENDPOINT: ""
+          ZAICHANG_GH_PROXY: ""
+        run: python3 scripts/bootstrap_dependencies.py
+
+      - name: Compile, verify, sign and install app
+        working-directory: src
+        run: python3 scripts/install_standalone.py
+
+      - name: Package app bundle
+        run: |
+          APP="$HOME/Applications/在场.app"
+          test -d "$APP" || { echo "App bundle missing"; exit 1; }
+          ditto -c -k --sequesterRsrc --keepParent "$APP" Zaichang-macOS14.8-M2.app.zip
+          shasum -a 256 Zaichang-macOS14.8-M2.app.zip > SHA256SUMS.txt
+          ls -lh Zaichang-macOS14.8-M2.app.zip
+          cat SHA256SUMS.txt
+
+      - name: Publish release with compiled app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "macos14.8-$(date +%Y%m%d-%H%M)" \
+            Zaichang-macOS14.8-M2.app.zip SHA256SUMS.txt \
+            --title "在场 · macOS 14.8 适配版（M2 / Apple Silicon）" \
+            --notes "基于 JoeSangAI/zaichang v0.4.46，部署目标调整为 macOS 14.2+ arm64。使用本机临时签名、未经 Apple 公证；首次打开需在系统设置中允许，并授予麦克风/屏幕录制权限。"
+
+      - name: Report failure status
+        if: failure()
+        run: |
+          printf 'BUILD FAILED at %s\n' "$(date -u)" > build-status.txt
+          git config user.name "zaichang-builder"
+          git config user.email "builder@users.noreply.github.com"
+          git add build-status.txt
+          git commit -m "report build failure" || true
+          git push || true
