@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    # Apple Silicon (arm64) macOS 14 runner; matches M2 + macOS 14.8.7
-    runs-on: macos-14
+    # Apple Silicon (arm64) runner; deployment target stays macOS 14.2 for 14.8.7
+    runs-on: macos-15
     timeout-minutes: 180
     steps:
       - name: Checkout workflow
@@ -81,6 +81,15 @@ jobs:
           shasum -a 256 Zaichang-macOS14.8-M2.app.zip > SHA256SUMS.txt
           ls -lh Zaichang-macOS14.8-M2.app.zip
           cat SHA256SUMS.txt
+
+      - name: Upload app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zaichang-macOS14.8-M2
+          path: |
+            Zaichang-macOS14.8-M2.app.zip
+            SHA256SUMS.txt
+          if-no-files-found: error
 
       - name: Publish release with compiled app
         env:
