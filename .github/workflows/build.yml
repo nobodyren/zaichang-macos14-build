@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     # Apple Silicon (arm64) runner; deployment target stays macOS 14.2 for 14.8.7
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 180
     steps:
       - name: Checkout workflow
